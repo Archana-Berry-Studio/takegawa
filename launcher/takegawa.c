@@ -205,8 +205,31 @@ int main(int argc, char **argv)
     }
     MBJS_FreeValue(ctx, global);
 
-    val = MBJS_LoadModule(ctx, "takegawa.js", script);
-    val = mbjs_std_await(ctx, val);
+    /* Evaluate takegawa.js as an ES module using the same path the mbjs
+       CLI uses (compile -> set import.meta -> run -> await), so relative
+       imports under lib/ resolve against the script's directory. */
+    {
+        size_t len;
+        uint8_t *buf = mbjs_load_file(ctx, &len, script);
+        if (!buf) {
+            fprintf(stderr, PROG_NAME ": cannot read %s\n", script);
+            ret = 1;
+            goto done_ctx;
+        }
+        val = MBJS_Eval(ctx, buf, (int)len, script,
+                        MBJS_EVAL_TYPE_MODULE | MBJS_EVAL_FLAG_COMPILE_ONLY);
+        if (!MBJS_IsException(val)) {
+            if (mbjs_module_set_import_meta(ctx, val, 1, 1) < 0) {
+                mbjs_std_dump_error(ctx);
+                mbjs_free(ctx, buf);
+                ret = 1;
+                goto done_ctx;
+            }
+            val = MBJS_EvalFunction(ctx, val);
+        }
+        mbjs_free(ctx, buf);
+        val = mbjs_std_await(ctx, val);
+    }
     if (MBJS_IsException(val)) {
         mbjs_std_dump_error(ctx);
         ret = 1;

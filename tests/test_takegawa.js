@@ -124,6 +124,21 @@ function makePkg(name, version, manifestExtra, files) {
   return dir;
 }
 
+/* A native module: mochi.json declares kind native-module, so TGPM must
+   route it into mochi_modules/ and the lockfile under mochi_modules/*. */
+function mkNativePkg(name, version, extra, files) {
+  const sym = "mb_init_module_" + name.replace(/-/g, "_");
+  const dir = makePkg(name, version, { ...(extra || {}), mochi: { kind: "native-module", abi: "MB_ABI", entrySymbol: sym } }, files);
+  put(tg.join(dir, "mochi.json"), JSON.stringify({
+    kind: "native-module",
+    abi: "MB_ABI",
+    entrySymbol: sym,
+    targets: { "windows-x86_64": { dll: "native/windows-x86_64/" + name + ".dll" } },
+  }));
+  put(tg.join(dir, "native", "windows-x86_64", name + ".dll"), "MZ stub");
+  return dir;
+}
+
 makePkg("left-pad", "1.0.0");
 makePkg("left-pad", "1.1.0", {
   exports: { ".": { mbjs: "./mbjs.js", default: "./index.js" } },
@@ -131,6 +146,7 @@ makePkg("left-pad", "1.1.0", {
 makePkg("left-pad", "2.0.0");
 makePkg("dev-only", "1.0.0");
 makePkg("addon", "2.0.0", { dependencies: { "left-pad": "^1.0.0" }, devDependencies: { "dev-only": "*" } }, { "a.js": "export const a = 1;\n" });
+mkNativePkg("memcore", "1.0.0");
 
 /* ---------------- resolve tree ---------------- */
 
@@ -138,7 +154,7 @@ const proj = tg.join(root, "proj");
 tg.mkdirp(proj);
 put(
   tg.join(proj, "takegawa.json"),
-  JSON.stringify({ name: "proj", version: "0.0.0", dependencies: { addon: "^2.0.0" } })
+  JSON.stringify({ name: "proj", version: "0.0.0", dependencies: { addon: "^2.0.0", memcore: "^1.0.0" } })
 );
 
 const rootManifest = tg.readManifest(proj);
@@ -152,13 +168,17 @@ check(!tree.packages["dev-only"], "transitive devDependencies are ignored");
 /* ---------------- install (linked, dedup) ---------------- */
 
 const r1 = tg.install(proj, { registry: reg, home, mode: "linked" });
-check(tg.isDir(tg.join(proj, tg.MODULES_DIR, "addon")), "install links addon into takegawa_modules");
-check(tg.isDir(tg.join(proj, tg.MODULES_DIR, "left-pad")), "install links left-pad into takegawa_modules");
+check(tg.isDir(tg.join(proj, tg.NODE_MODULES_DIR, "addon")), "install links addon into node_modules");
+check(tg.isDir(tg.join(proj, tg.NODE_MODULES_DIR, "left-pad")), "install links left-pad into node_modules");
+check(tg.isDir(tg.join(proj, tg.MODULES_DIR, "memcore")), "install links memcore into mochi_modules");
+check(!tg.isDir(tg.join(proj, tg.MODULES_DIR, "addon")), "js packages are not put in mochi_modules");
+
 check(tg.isFile(tg.join(proj, tg.LOCKFILE)), "install writes lockfile");
 
 const lock = tg.readLockfile(proj);
-check(lock && lock.packages.addon, "lockfile records addon");
-eq(lock.packages["left-pad"].version, "1.1.0", "lockfile records resolved version");
+check(lock && lock.packages["node_modules/addon"], "lockfile records addon under node_modules/");
+check(lock && lock.packages["mochi_modules/memcore"], "lockfile records memcore under mochi_modules/");
+eq(lock.packages["node_modules/left-pad"].version, "1.1.0", "lockfile records resolved version");
 
 const storeCount1 = tg.readdir(store).length;
 check(storeCount1 >= 2, "store holds content-addressed entries");
@@ -175,7 +195,7 @@ put(
 );
 tg.install(proj2, { registry: reg, home, mode: "linked" });
 eq(tg.readdir(store).length, storeCount1, "shared store deduplicates across projects");
-check(r1.installed.length === 2, "first install reports two packages");
+check(r1.installed.length === 3, "first install reports three packages (2 js + 1 native)");
 
 /* ---------------- install (copy / node_modules) ---------------- */
 
@@ -203,12 +223,12 @@ eq(
 
 /* ---------------- lockfile reproducibility / update / frozen ---------------- */
 
-const pinned = tg.readLockfile(proj).packages["left-pad"].version;
+const pinned = tg.readLockfile(proj).packages["node_modules/left-pad"].version;
 makePkg("left-pad", "1.3.0");
 tg.install(proj, { registry: reg, home, mode: "linked" });
-eq(tg.readLockfile(proj).packages["left-pad"].version, pinned, "install honours the lockfile without --update");
+eq(tg.readLockfile(proj).packages["node_modules/left-pad"].version, pinned, "install honours the lockfile without --update");
 tg.install(proj, { registry: reg, home, mode: "linked", update: true });
-eq(tg.readLockfile(proj).packages["left-pad"].version, "1.3.0", "update re-resolves to the newest allowed version");
+eq(tg.readLockfile(proj).packages["node_modules/left-pad"].version, "1.3.0", "update re-resolves to the newest allowed version");
 
 const frozenEmpty = tg.join(root, "frozen-empty");
 tg.mkdirp(frozenEmpty);
@@ -272,7 +292,7 @@ put(tg.join(binProj, "takegawa.json"), JSON.stringify({ name: "binproj", version
 const binRes = tg.install(binProj, { registry: reg, home, mode: "linked" });
 check(binRes.bins.indexOf("hello-tool") >= 0, "install creates a bin shim");
 const shimName = os.platform === "win32" ? "hello-tool.cmd" : "hello-tool";
-const shim = tg.join(binProj, tg.MODULES_DIR, ".bin", shimName);
+const shim = tg.join(binProj, tg.NODE_MODULES_DIR, ".bin", shimName);
 check(tg.isFile(shim), "bin shim exists on disk");
 check(tg.readText(shim).indexOf("cli.js") >= 0, "bin shim points at the package entry");
 
@@ -302,8 +322,8 @@ const tarProj = tg.join(root, "tarproj");
 tg.mkdirp(tarProj);
 put(tg.join(tarProj, "takegawa.json"), JSON.stringify({ name: "tarproj", version: "0.0.0", dependencies: { "remote-pkg": tgzPath } }));
 const tarRes = tg.install(tarProj, { registry: reg, home, mode: "linked" });
-eq(tg.readLockfile(tarProj).packages["remote-pkg"].version, "3.2.1", "tarball dep installs the pinned version");
-check(tg.isFile(tg.join(tarProj, tg.MODULES_DIR, "remote-pkg", "index.js")), "tarball dep is materialized");
+eq(tg.readLockfile(tarProj).packages["node_modules/remote-pkg"].version, "3.2.1", "tarball dep installs the pinned version");
+check(tg.isFile(tg.join(tarProj, tg.NODE_MODULES_DIR, "remote-pkg", "index.js")), "tarball dep is materialized");
 
 /* ---------------- conflict detection ---------------- */
 

@@ -29,7 +29,7 @@ if command -v cygpath >/dev/null 2>&1; then
   CFLAGS="-O2 -g -std=gnu11 -D_GNU_SOURCE -Iinclude -I$MB_INC"
 fi
 
-echo "== compile $OUT from takegawa.c"
-$CC $CFLAGS -o "$OUT" takegawa.c compat/stat64i32.c "$LIB" -lm -lpthread
+echo "== compile $OUT from launcher/takegawa.c"
+$CC $CFLAGS -o "$OUT" launcher/takegawa.c launcher/compat/stat64i32.c "$LIB" -lm -lpthread
 echo "== built ./$OUT"
 echo "== run tests: $MOCHIBERRY_DIR/build_manual/mbjs.exe -m tests/test_takegawa.js"

@@ -12,12 +12,12 @@ endif
 
 all: $(OUT)
 
-$(OUT): takegawa.c compat/stat64i32.c include/mbjs.h include/mbjs-libc.h
+$(OUT): launcher/takegawa.c launcher/compat/stat64i32.c include/mbjs.h include/mbjs-libc.h
 	@test -f "$(LIB)" || { echo "error: $(LIB) missing; set MOCHIBERRY_DIR"; exit 1; }
-	$(CC) $(CFLAGS) -o $@ takegawa.c compat/stat64i32.c $(LIB) -lm -lpthread
+	$(CC) $(CFLAGS) -o $@ launcher/takegawa.c launcher/compat/stat64i32.c $(LIB) -lm -lpthread
 
 test: $(OUT)
 	$(MOCHIBERRY_DIR)/build_manual/mbjs.exe -m tests/test_takegawa.js
 
 clean:
-	rm -f $(OUT)
+	rm -f $(OUT) takegawa takegawa.exe
